@@ -162,6 +162,20 @@ is_allowed() {
 # AI Functions (CodeBuddy Integration)
 # ═══════════════════════════════════════════════════════
 
+parse_model() {
+    local text="$1"
+    if [[ "$text" == --model=* ]]; then
+        local model="${text%%\ *}"
+        model="${model#--model=}"
+        local rest="${text#*\ }"
+        echo "$model"
+        echo "$rest"
+    else
+        echo ""
+        echo "$text"
+    fi
+}
+
 ai_query() {
     local prompt="$1"
     local sid="$2"
@@ -171,23 +185,36 @@ ai_query() {
         return
     fi
 
-    reply "🤖 AI 正在思考..." "问题: $prompt" "$sid"
-    log "AI 查询: $prompt"
+    local model_info
+    model_info=$(parse_model "$prompt")
+    local model_id=$(echo "$model_info" | head -1)
+    local actual_prompt=$(echo "$model_info" | tail -1)
+
+    local model_display=""
+    local model_args=""
+    if [ -n "$model_id" ] && [ "$model_id" != "default-model" ]; then
+        model_display=" [模型: $model_id]"
+        model_args="--model $model_id"
+    fi
+
+    reply "🤖 AI 正在思考...${model_display}" "问题: $actual_prompt" "$sid"
+    log "AI 查询${model_display}: $actual_prompt"
 
     local output
     output=$(cd "$AI_WORK_DIR" && codebuddy -p -y \
         --max-turns "$AI_MAX_TURNS" \
         --output-format text \
-        "$prompt" 2>&1) || true
+        $model_args \
+        "$actual_prompt" 2>&1) || true
 
     local truncated="${output:0:4000}"
 
     if [ -z "$output" ]; then
         reply "⚠️ AI 无输出" "CodeBuddy 返回为空，请检查认证状态" "$sid"
     else
-        reply "🤖 AI 回复" "$truncated" "$sid"
+        reply "🤖 AI 回复${model_display}" "$truncated" "$sid"
     fi
-    log "AI 查询完成 (exit=$exit_code, len=${#output})"
+    log "AI 查询完成 (len=${#output})"
 }
 
 ai_bg_task() {
