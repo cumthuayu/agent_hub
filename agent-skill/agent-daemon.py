@@ -44,7 +44,7 @@ PID_FILE = Path("/tmp/agent-daemon.pid") if platform.system() != "Windows" else 
 HEARTBEAT_INTERVAL = 120
 RETRY_DELAY = 10
 MAX_ERRORS = 50
-AI_TIMEOUT = 300
+AI_TIMEOUT = None  # 无超时限制
 AI_MAX_TURNS = 15
 AI_WORK_DIR = str(Path.home() / "project")
 START_TIME = time.time()

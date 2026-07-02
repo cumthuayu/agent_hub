@@ -33,7 +33,7 @@ HEARTBEAT_INTERVAL=120
 RETRY_DELAY=10
 MAX_ERRORS=50
 START_TIME=$(date +%s)
-AI_TIMEOUT=300         # AI 单次查询超时（秒），复杂任务需要更长
+AI_TIMEOUT=0           # 0 = 无超时限制，等待 CodeBuddy 自然完成
 AI_MAX_TURNS=15        # AI 单次查询最大轮次
 AI_WORK_DIR="/home/hua/project"  # CodeBuddy 工作目录
 
@@ -175,17 +175,14 @@ ai_query() {
     log "AI 查询: $prompt"
 
     local output
-    output=$(cd "$AI_WORK_DIR" && timeout "$AI_TIMEOUT" codebuddy -p -y \
+    output=$(cd "$AI_WORK_DIR" && codebuddy -p -y \
         --max-turns "$AI_MAX_TURNS" \
         --output-format text \
         "$prompt" 2>&1) || true
 
-    local exit_code=$?
     local truncated="${output:0:4000}"
 
-    if [ $exit_code -eq 124 ]; then
-        reply "⏰ AI 查询超时" "超时时间: ${AI_TIMEOUT}s\n\n已获取的输出:\n$truncated" "$sid"
-    elif [ -z "$output" ]; then
+    if [ -z "$output" ]; then
         reply "⚠️ AI 无输出" "CodeBuddy 返回为空，请检查认证状态" "$sid"
     else
         reply "🤖 AI 回复" "$truncated" "$sid"
