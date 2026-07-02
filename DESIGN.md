@@ -526,6 +526,12 @@ Webhook 配置存在 Agent 或全局设置中，用户可配置多个 Webhook UR
 | 新增 | @ai-ps / @ai-logs / @ai-kill AI 会话管理 | ✅ 完成 | 2026-07-02 |
 | 新增 | 自然语言消息自动路由到 AI | ✅ 完成 | 2026-07-02 |
 | 新增 | Web 前端 AI 快捷按钮 (AI问答/AI后台/AI会话) | ✅ 完成 | 2026-07-02 |
+| **核心** | **Agent 记忆文件系统** — 每个 Agent 关联持久化 SKILL.md 记忆文件 | ✅ 完成 | 2026-07-02 |
+| 新增 | 记忆文件 CRUD API (读取/覆写/追加到指定区块) + 1GB 限制自动压缩 | ✅ 完成 | 2026-07-02 |
+| 新增 | 创建/删除 Agent 时自动初始化/清理记忆文件 | ✅ 完成 | 2026-07-02 |
+| **核心** | **SQLite FTS5 全文检索 (RAG)** — 记忆自动入库+语义搜索 | ✅ 完成 | 2026-07-02 |
+| 新增 | 追加记忆自动索引 / 全量重建索引 / 搜索/统计 API | ✅ 完成 | 2026-07-02 |
+| 新增 | 前端记忆标签页 (查看/编辑/搜索) | ✅ 完成 | 2026-07-02 |
 
 ---
 
@@ -547,12 +553,16 @@ Webhook 配置存在 Agent 或全局设置中，用户可配置多个 Webhook UR
 │   │   │   ├── user_api.py       # 用户侧 API (回复/命令/Webhook)
 │   │   │   └── websocket.py      # WebSocket 前端推送
 │   │   └── services/
-│   │       └── notification.py   # WebSocket + 长轮询事件 + Webhook
+│   │       ├── notification.py   # WebSocket + 长轮询事件 + Webhook
+│   │       ├── memory.py         # Agent 记忆文件管理 (SKILL.md 生命周期)
+│   │       └── rag.py            # SQLite FTS5 全文检索引擎
 │   ├── static/
 │   │   ├── index.html            # 前端单文件应用 (React + Tailwind)
 │   │   └── vendor/               # 本地托管的 JS/CSS (react, babel, tailwind)
 │   ├── data/
-│   │   └── hub.db                # SQLite 数据库
+│   │   ├── hub.db                # SQLite 数据库
+│   │   ├── memory_search.db      # FTS5 全文检索索引库
+│   │   └── memories/             # Agent 记忆文件 ({agent_id}/SKILL.md)
 │   ├── requirements.txt
 │   └── start.sh                  # 一键启动脚本
 └── agent-skill/                  # Agent Skill 文件
@@ -606,5 +616,5 @@ kill $(cat /tmp/agent-daemon.pid)  # 停止 Daemon
 ---
 
 *文档创建时间：2026-07-02*
-*最后更新：2026-07-02*
+*最后更新：2026-07-02 (Agent 记忆文件系统 + FTS5 RAG)*
 *项目路径：/home/hua/project*
