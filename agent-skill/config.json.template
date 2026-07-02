@@ -1,0 +1,9 @@
+{
+  "hub_url": "https://YOUR-TUNNEL.trycloudflare.com",
+  "agent_id": "YOUR-AGENT-ID",
+  "api_key": "ahk_YOUR-API-KEY",
+  "agent_name": "My-Agent",
+  "platform": "cursor",
+  "poll_timeout": 60,
+  "max_retries": 30
+}

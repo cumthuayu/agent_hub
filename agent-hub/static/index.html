@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Agent Hub</title>
+<script src="/vendor/react.min.js"></script>
+<script src="/vendor/react-dom.min.js"></script>
+<script src="/vendor/babel.min.js"></script>
+<script src="/vendor/tailwind.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    background: #0a0a0f;
+    color: #e2e8f0;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+  #root { min-height: 100vh; min-height: 100dvh; }
+
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #2a2a3a; border-radius: 4px; }
+
+  @keyframes fadeIn { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:translateY(0)} }
+  @keyframes slideUp { from{opacity:0;transform:translateY(16px)} to{opacity:1;transform:translateY(0)} }
+  @keyframes pulseDot { 0%,100%{transform:scale(1);opacity:1} 50%{transform:scale(1.4);opacity:0.5} }
+  @keyframes toastIn { from{opacity:0;transform:translateY(-16px) scale(0.95)} to{opacity:1;transform:translateY(0) scale(1)} }
+  @keyframes toastOut { from{opacity:1} to{opacity:0;transform:translateY(-16px) scale(0.95)} }
+  @keyframes glow { 0%,100%{box-shadow:0 0 6px rgba(245,158,11,0.2)} 50%{box-shadow:0 0 16px rgba(245,158,11,0.5)} }
+  @keyframes spin { to{transform:rotate(360deg)} }
+
+  .animate-fade { animation: fadeIn 0.25s ease-out; }
+  .animate-slide-up { animation: slideUp 0.3s ease-out; }
+  .pulse-dot { animation: pulseDot 2s ease-in-out infinite; }
+  .toast-enter { animation: toastIn 0.3s ease-out forwards; }
+  .toast-exit { animation: toastOut 0.25s ease-in forwards; }
+  .animate-glow { animation: glow 2s ease-in-out infinite; }
+  .spin { animation: spin 0.8s linear infinite; }
+
+  .glass { background: rgba(10,10,15,0.85); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+
+  .msg-md p { margin-bottom: 0.4em; }
+  .msg-md p:last-child { margin-bottom: 0; }
+  .msg-md code { background: rgba(99,102,241,0.15); padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.85em; font-family: 'Menlo','Monaco','Courier New',monospace; }
+  .msg-md pre { background: #0d0d14; border: 1px solid #1e1e2e; border-radius: 8px; padding: 10px; margin: 6px 0; overflow-x: auto; }
+  .msg-md pre code { background: none; padding: 0; }
+  .msg-md strong { color: #c7d2fe; }
+  .msg-md blockquote { border-left: 3px solid #6366f1; padding-left: 10px; color: #94a3b8; margin: 0.4em 0; }
+  .msg-md ul { padding-left: 1.4em; margin: 0.3em 0; }
+
+  .card { background: #12121a; border: 1px solid #1e1e2e; border-radius: 14px; transition: border-color 0.2s, transform 0.15s; }
+  .card-tap:active { transform: scale(0.98); }
+
+  .btn-p { background: linear-gradient(135deg, #6366f1, #7c3aed); color: white; transition: filter 0.15s; }
+  .btn-p:hover { filter: brightness(1.1); }
+  .btn-p:disabled { opacity: 0.4; filter: none; }
+  .btn-s { background: #1e1e2e; transition: background 0.15s; }
+  .btn-s:hover { background: #2a2a3a; }
+
+  input:focus, textarea:focus { outline: none; border-color: #6366f1 !important; box-shadow: 0 0 0 3px rgba(99,102,241,0.12); }
+
+  .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 8px); }
+  .truncate-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+const API = location.origin + '/api';
+const WS_URL = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws/live';
+const isMobile = () => window.innerWidth < 769;
+
+// ── Helpers ─────────────────────────────────────────
+async function api(path, opts) {
+  try {
+    const r = await fetch(API + path, opts);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (r.status === 204) return null;
+    return await r.json();
+  } catch (e) {
+    console.error('API error:', path, e);
+    return null;
+  }
+}
+
+function renderMD(text) {
+  if (!text) return '';
+  return text
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/```([\s\S]*?)```/g, (_, c) => '<pre><code>' + c.trim() + '</code></pre>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/^> (.+)$/gm, '<blockquote>$1</blockquote>')
+    .replace(/^- (.+)$/gm, '<li>$1</li>')
+    .replace(/\n/g, '<br/>');
+}
+
+function timeAgo(s) {
+  if (!s) return '—';
+  const d = (Date.now() - new Date(s).getTime()) / 1000;
+  if (d < 60) return '刚刚';
+  if (d < 3600) return Math.floor(d/60) + '分钟前';
+  if (d < 86400) return Math.floor(d/3600) + '小时前';
+  return Math.floor(d/86400) + '天前';
+}
+
+function fmtTime(s) {
+  if (!s) return '';
+  return new Date(s).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+}
+
+// ── UI atoms ────────────────────────────────────────
+function PlatformIcon({ platform, size }) {
+  const s = size === 'sm' ? 'w-6 h-6 text-[9px]' : size === 'lg' ? 'w-12 h-12 text-base' : 'w-9 h-9 text-xs';
+  const ic = { cursor: '⌘', 'claude-code': '◈', copilot: '⬡', codebuddy: '🤖', daemon: '⚙' };
+  const bg = { cursor: 'from-indigo-600 to-purple-600', 'claude-code': 'from-orange-500 to-amber-500', copilot: 'from-emerald-500 to-cyan-500', codebuddy: 'from-blue-500 to-cyan-400', daemon: 'from-gray-500 to-zinc-600' };
+  return <div className={`${s} rounded-xl bg-gradient-to-br ${bg[platform] || 'from-slate-600 to-slate-700'} flex items-center justify-center font-bold shrink-0`}>{ic[platform] || '◆'}</div>;
+}
+
+function StatusDot({ status, label }) {
+  const c = { running:'bg-green-400', idle:'bg-blue-400', error:'bg-red-400', offline:'bg-gray-500', active:'bg-green-400', pending:'bg-amber-400', responded:'bg-green-400', completed:'bg-blue-400' };
+  const l = { running:'运行中', idle:'空闲', error:'异常', offline:'离线', active:'活跃', pending:'待回复', responded:'已回复', completed:'已完成' };
+  const pulse = ['running','active','pending'].includes(status);
+  return (
+    <span className="inline-flex items-center gap-1">
+      <span className={`w-1.5 h-1.5 rounded-full ${c[status]||'bg-gray-500'} ${pulse?'pulse-dot':''}`}/>
+      {label && <span className="text-[10px] text-gray-500">{l[status]||status}</span>}
+    </span>
+  );
+}
+
+function Spinner() {
+  return <span className="inline-block w-4 h-4 border-2 border-white/20 border-t-white/80 rounded-full spin"/>;
+}
+
+function ErrorBox({ msg, onRetry }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-16 text-center animate-fade">
+      <div className="text-3xl mb-3 opacity-30">⚠️</div>
+      <div className="text-sm text-gray-500 mb-3">{msg || '加载失败'}</div>
+      {onRetry && <button className="btn-s px-4 py-2 rounded-xl text-xs" onClick={onRetry}>重试</button>}
+    </div>
+  );
+}
+
+function Empty({ icon, text, sub, action }) {
+  return (
+    <div className="card py-12 px-6 text-center animate-fade">
+      <div className="text-3xl mb-3 opacity-20">{icon || '📭'}</div>
+      <div className="text-sm text-gray-500">{text}</div>
+      {sub && <div className="text-xs text-gray-600 mt-1">{sub}</div>}
+      {action}
+    </div>
+  );
+}
+
+// ── Toast ───────────────────────────────────────────
+function useToast() {
+  const [ts, setTs] = useState([]);
+  const idRef = useRef(0);
+  const push = useCallback((title, msg='', type='info') => {
+    const id = ++idRef.current;
+    setTs(p => [...p.slice(-3), { id, title, msg, type }]);
+    setTimeout(() => { setTs(p => p.map(t => t.id===id ? {...t, out:true} : t)); setTimeout(() => setTs(p => p.filter(t => t.id!==id)), 300); }, 4000);
+  }, []);
+  return { ts, push };
+}
+
+function Toasts({ ts }) {
+  return (
+    <div className="fixed top-3 right-3 z-[100] flex flex-col gap-2" style={{maxWidth:'340px',pointerEvents:'none'}}>
+      {ts.map(t => (
+        <div key={t.id} className={`glass border rounded-xl px-3 py-2.5 shadow-xl pointer-events-auto ${t.out?'toast-exit':'toast-enter'} ${t.type==='checkpoint'?'border-amber-800':'border-indigo-800/50'}`}>
+          <div className="flex items-center gap-1.5 text-sm font-medium">{t.type==='checkpoint'?'⚡':'📡'} {t.title}</div>
+          {t.msg && <div className="text-xs text-gray-400 mt-0.5 truncate">{t.msg}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Stat Card ───────────────────────────────────────
+function StatCard({ icon, label, value, accent }) {
+  return (
+    <div className="card p-4 animate-fade">
+      <div className="flex items-center gap-3">
+        <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base ${accent||'bg-indigo-900/30'}`}>{icon}</div>
+        <div>
+          <div className="text-2xl font-bold">{value}</div>
+          <div className="text-[10px] text-gray-500">{label}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Checkpoint Card ─────────────────────────────────
+function CheckpointCard({ cp, onDone }) {
+  const [txt, setTxt] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(cp.status === 'responded');
+
+  const send = async (val) => {
+    setBusy(true);
+    await api(`/checkpoints/${cp.id}/respond`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ response: val })
+    });
+    setBusy(false);
+    setDone(true);
+    onDone && onDone();
+  };
+
+  if (done) return (
+    <div className="card border-green-900/40 p-3 mb-3 animate-fade">
+      <div className="flex items-center gap-1.5 mb-1"><span className="text-green-500 text-xs">✓ 已回复</span></div>
+      <div className="text-xs text-gray-500">{cp.prompt}</div>
+      {cp.user_response && <div className="text-xs text-green-400/70 mt-1">→ {cp.user_response}</div>}
+    </div>
+  );
+
+  return (
+    <div className="card border-amber-800/50 p-4 mb-3 animate-glow">
+      <div className="flex items-center gap-2 mb-2">
+        <span className="text-amber-400">⚡</span>
+        <span className="text-amber-300 text-xs font-semibold">需要确认</span>
+        <span className="text-[10px] text-gray-600 ml-auto">{fmtTime(cp.created_at)}</span>
+      </div>
+      <div className="text-sm text-gray-200 mb-3 msg-md" dangerouslySetInnerHTML={{__html: renderMD(cp.prompt)}}/>
+      {cp.options && cp.options.length > 0 && (
+        <div className="flex flex-wrap gap-2 mb-3">
+          {cp.options.map(o => (
+            <button key={o.id} disabled={busy} className="px-3 py-1.5 rounded-xl btn-p text-xs font-medium disabled:opacity-40" onClick={()=>send(o.label)}>{o.label}</button>
+          ))}
+        </div>
+      )}
+      <div className="flex gap-2">
+        <input className="flex-1 bg-[#0d0d14] border border-[#1e1e2e] rounded-xl px-3 py-2 text-sm"
+          placeholder="自定义回复..." value={txt} onChange={e=>setTxt(e.target.value)}
+          onKeyDown={e=>e.key==='Enter'&&txt.trim()&&send(txt)}/>
+        <button className="px-4 py-2 rounded-xl btn-s text-sm disabled:opacity-40" disabled={busy||!txt.trim()} onClick={()=>send(txt)}>{busy?'...':'发送'}</button>
+      </div>
+    </div>
+  );
+}
+
+// ── Message Bubble ──────────────────────────────────
+function MsgBubble({ msg }) {
+  const isUser = msg.role === 'user' || msg.type === 'response' || msg.type === 'command';
+  const c = msg.content || {};
+  const time = fmtTime(msg.created_at);
+
+  if (msg.type === 'progress') {
+    const pct = c.progress_pct;
+    return (
+      <div className="flex gap-2 mb-3 animate-fade" style={{maxWidth:'85%'}}>
+        <div className="w-6 h-6 rounded-lg bg-purple-900/40 flex items-center justify-center text-[10px] shrink-0 mt-0.5">🤖</div>
+        <div className="flex-1 min-w-0">
+          <div className="card p-3">
+            <div className="text-sm text-gray-200 msg-md" dangerouslySetInnerHTML={{__html: renderMD(c.summary||'')}}/>
+            {c.detail && <div className="text-xs text-gray-500 mt-1.5 msg-md" dangerouslySetInnerHTML={{__html: renderMD(c.detail)}}/>}
+            {pct != null && (
+              <div className="flex items-center gap-2 mt-2">
+                <div className="flex-1 bg-[#0d0d14] rounded-full h-1.5"><div className="bg-gradient-to-r from-indigo-500 to-purple-500 h-1.5 rounded-full transition-all" style={{width:pct+'%'}}/></div>
+                <span className="text-[10px] text-gray-600 w-7 text-right">{pct}%</span>
+              </div>
+            )}
+          </div>
+          <div className="text-[10px] text-gray-600 mt-0.5 px-1">{time}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isUser) {
+    const content = c.response || c.content || (typeof c === 'string' ? c : JSON.stringify(c));
+    return (
+      <div className="flex gap-2 mb-3 animate-fade justify-end" style={{maxWidth:'85%',marginLeft:'auto'}}>
+        <div className="min-w-0">
+          <div className="bg-indigo-900/25 border border-indigo-800/30 rounded-2xl rounded-br-sm px-3.5 py-2">
+            <div className="text-sm text-gray-200 msg-md" dangerouslySetInnerHTML={{__html: renderMD(content)}}/>
+          </div>
+          <div className="text-[10px] text-gray-600 mt-0.5 px-1 text-right">
+            {msg.type==='command' && <span className="text-indigo-400/50 mr-1">命令</span>}{time}
+          </div>
+        </div>
+        <div className="w-6 h-6 rounded-lg bg-indigo-900/40 flex items-center justify-center text-[10px] shrink-0 mt-0.5">👤</div>
+      </div>
+    );
+  }
+
+  if (msg.type === 'checkpoint') {
+    return (
+      <div className="flex gap-2 mb-3 animate-fade" style={{maxWidth:'85%'}}>
+        <div className="w-6 h-6 rounded-lg bg-amber-900/40 flex items-center justify-center text-[10px] shrink-0 mt-0.5">⚡</div>
+        <div className="flex-1 min-w-0">
+          <div className="card border-amber-900/20 p-3">
+            <div className="text-[10px] text-amber-500/70 mb-1 font-medium">检查点</div>
+            <div className="text-sm text-gray-300 msg-md" dangerouslySetInnerHTML={{__html: renderMD(c.prompt || JSON.stringify(c))}}/>
+            {c.user_response && <div className="mt-1.5 text-xs text-green-400/70">→ {c.user_response}</div>}
+          </div>
+          <div className="text-[10px] text-gray-600 mt-0.5 px-1">{time}</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex gap-2 mb-3 animate-fade" style={{maxWidth:'85%'}}>
+      <div className="w-6 h-6 rounded-lg bg-gray-800 flex items-center justify-center text-[10px] shrink-0 mt-0.5">📄</div>
+      <div className="card p-3 text-xs text-gray-400">[{msg.type}] {JSON.stringify(c).slice(0,200)}</div>
+    </div>
+  );
+}
+
+// ── Session Chat ────────────────────────────────────
+function SessionChat({ agentId, agentName, sessionId, onBack }) {
+  const [msgs, setMsgs] = useState([]);
+  const [cps, setCps] = useState([]);
+  const [cmd, setCmd] = useState('');
+  const [sending, setSending] = useState(false);
+  const [tip, setTip] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const endRef = useRef(null);
+  const inputRef = useRef(null);
+
+  const load = useCallback(async () => {
+    const [m, c] = await Promise.all([
+      api(`/sessions/${sessionId}/messages`),
+      api(`/checkpoints/pending`),
+    ]);
+    if (m === null && msgs.length === 0) { setError(true); setLoading(false); return; }
+    if (m) setMsgs(m);
+    if (c) setCps(c.filter(x => x.session_id === sessionId));
+    setLoading(false);
+    setError(false);
+  }, [sessionId]);
+
+  useEffect(() => { load(); const t = setInterval(load, 4000); return ()=>clearInterval(t); }, [load]);
+  useEffect(() => { setTimeout(()=>endRef.current?.scrollIntoView({behavior:'smooth'}), 100); }, [msgs, cps]);
+
+  const sendCmd = async () => {
+    if (!cmd.trim() || sending) return;
+    setSending(true); setTip('');
+    const r = await api(`/agents/${agentId}/command`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({content:cmd})
+    });
+    if (r) { setTip('✓ 已发送'); setCmd(''); setTimeout(load,300); }
+    else setTip('发送失败');
+    setSending(false);
+    setTimeout(()=>setTip(''), 3000);
+    inputRef.current?.focus();
+  };
+
+  return (
+    <div className="flex flex-col" style={{height:'100dvh'}}>
+      {/* Header */}
+      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-[#1e1e2e] glass shrink-0">
+        <button className="w-8 h-8 rounded-lg btn-s flex items-center justify-center text-gray-400" onClick={onBack}>←</button>
+        <PlatformIcon platform="cursor" size="sm"/>
+        <div className="min-w-0 flex-1">
+          <div className="font-medium text-sm truncate">{agentName}</div>
+          <div className="text-[10px] text-gray-600">{msgs.length} 消息</div>
+        </div>
+      </div>
+
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto p-3" style={{minHeight:0}}>
+        {loading && <div className="flex items-center justify-center py-16"><Spinner/></div>}
+        {error && <ErrorBox msg="消息加载失败" onRetry={load}/>}
+        {!loading && !error && msgs.length === 0 && cps.length === 0 && (
+          <Empty icon="💬" text="等待 Agent 消息..." sub="Agent 上报进展后消息会显示在这里"/>
+        )}
+        {msgs.map(m => <MsgBubble key={m.id} msg={m}/>)}
+        {cps.map(c => <CheckpointCard key={c.id} cp={c} onDone={load}/>)}
+        <div ref={endRef}/>
+      </div>
+
+      {/* Quick commands + Input */}
+      <div className="px-3 pb-3 pt-2 border-t border-[#1e1e2e] shrink-0 safe-bottom">
+        <div className="flex gap-1.5 mb-2 overflow-x-auto" style={{scrollbarWidth:'none',msOverflowStyle:'none'}}>
+          {[['@ai ','🤖','AI问答'],['@ai-bg ','🚀','AI后台'],['@ai-ps','📋','AI会话'],['@ping','🏓','Ping'],['@status','📊','状态'],['@exec df -h','💾','磁盘'],['@exec nvidia-smi','🎮','GPU'],['@restart','🔄','重启'],['@help','❓','帮助']].map(([c,i,l])=>(
+            <button key={c} onClick={async()=>{if(c.endsWith(' ')){setCmd(c);inputRef.current?.focus()}else{setSending(true);setTip('');const r=await api(`/agents/${agentId}/command`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:c})});if(r){setTip('✓ 已发送');setTimeout(load,300)}else setTip('发送失败');setSending(false);setTimeout(()=>setTip(''),3000)}}} className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg btn-s text-[10px]">
+              <span>{i}</span>{l}
+            </button>
+          ))}
+        </div>
+        {tip && <div className={`text-xs mb-1 px-1 animate-fade ${tip.startsWith('✓')?'text-green-400':'text-red-400'}`}>{tip}</div>}
+        <div className="flex gap-2">
+          <input ref={inputRef} className="flex-1 bg-[#0d0d14] border border-[#1e1e2e] rounded-xl px-3 py-2.5 text-sm"
+            placeholder="消息或 @命令..." value={cmd} onChange={e=>setCmd(e.target.value)}
+            onKeyDown={e=>e.key==='Enter'&&!e.shiftKey&&sendCmd()}/>
+          <button className={`px-5 py-2.5 rounded-xl text-sm font-medium ${cmd.trim()?'btn-p':'btn-s text-gray-600'} disabled:opacity-40`}
+            disabled={sending||!cmd.trim()} onClick={sendCmd}>
+            {sending ? <Spinner/> : '发送'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Copy Config Button ──────────────────────────────
+function CopyConfigBtn({ agent }) {
+  const [copied, setCopied] = useState(false);
+  const cfg = JSON.stringify({
+    hub_url: location.origin,
+    agent_id: agent.id,
+    api_key: agent.api_key,
+    agent_name: agent.name,
+    platform: agent.platform,
+    poll_timeout: 60,
+    max_retries: 30
+  }, null, 2);
+
+  const copy = () => {
+    navigator.clipboard.writeText(cfg).catch(() => {
+      const t = document.createElement('textarea');
+      t.value = cfg; t.style.position='fixed'; t.style.opacity='0';
+      document.body.appendChild(t); t.select();
+      document.execCommand('copy'); document.body.removeChild(t);
+    });
+    setCopied(true); setTimeout(() => setCopied(false), 2500);
+  };
+
+  return (
+    <div className="mt-3 pt-3 border-t border-[#1e1e2e]">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-[10px] text-gray-500">Skill 配置 (config.json)</span>
+        <button onClick={copy} className={`px-3 py-1.5 rounded-lg text-[11px] font-medium transition ${copied ? 'bg-green-900/30 text-green-400' : 'btn-p'}`}>
+          {copied ? '✓ 已复制' : '📋 复制配置'}
+        </button>
+      </div>
+      <pre className="bg-[#0d0d14] rounded-lg p-2.5 text-[10px] text-indigo-300/80 overflow-x-auto leading-relaxed select-all">{cfg}</pre>
+      <div className="text-[10px] text-gray-600 mt-1.5">保存为 config.json 放到 Agent skill 目录即可连接 Hub</div>
+    </div>
+  );
+}
+
+// ── Agent Detail ────────────────────────────────────
+function AgentDetail({ agentId, agentName, agentPlatform, onBack, onDelete }) {
+  const [agent, setAgent] = useState(null);
+  const [sessions, setSessions] = useState([]);
+  const [selSession, setSelSession] = useState(null);
+  const [showKey, setShowKey] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true); setError(false);
+    const [a, s] = await Promise.all([
+      api(`/agents/${agentId}`),
+      api(`/agents/${agentId}/sessions`),
+    ]);
+    if (!a) { setError(true); setLoading(false); return; }
+    setAgent(a);
+    setSessions(s || []);
+    setLoading(false);
+  }, [agentId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  if (selSession) {
+    return <SessionChat agentId={agentId} agentName={agent?.name || agentName || 'Agent'} sessionId={selSession} onBack={()=>setSelSession(null)}/>;
+  }
+
+  return (
+    <div className="flex flex-col" style={{height:'100dvh'}}>
+      {/* Header */}
+      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-[#1e1e2e] glass shrink-0">
+        <button className="w-8 h-8 rounded-lg btn-s flex items-center justify-center text-gray-400" onClick={onBack}>←</button>
+        <PlatformIcon platform={agentPlatform || agent?.platform || 'cursor'} size="sm"/>
+        <div className="min-w-0 flex-1">
+          <div className="font-medium text-sm truncate">{agent?.name || agentName || '...'}</div>
+          {agent && <div className="flex items-center gap-1.5"><StatusDot status={agent.status} label/></div>}
+        </div>
+        <div className="flex gap-1.5">
+          <button className="btn-s px-2.5 py-1.5 rounded-lg text-[10px]" onClick={()=>setShowKey(!showKey)}>{showKey?'隐藏':'密钥'}</button>
+          <button className="px-2.5 py-1.5 rounded-lg text-[10px] text-red-400 hover:bg-red-900/20"
+            onClick={()=>{if(confirm('确定删除？')){onDelete(agentId);}}} >删除</button>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4" style={{minHeight:0}}>
+        {loading && <div className="flex items-center justify-center py-16"><Spinner/></div>}
+        {error && <ErrorBox msg="Agent 信息加载失败" onRetry={load}/>}
+        {!loading && !error && agent && (
+          <div className="animate-fade">
+            {/* API Key & Config */}
+            {showKey && (
+              <div className="card p-3 mb-4 animate-slide-up">
+                <div className="text-[10px] text-gray-500 mb-1">API Key</div>
+                <div className="bg-[#0d0d14] rounded-lg p-2 font-mono text-[11px] text-indigo-300 break-all select-all">{agent.api_key}</div>
+                <div className="text-[10px] text-gray-500 mt-2 mb-1">Agent ID</div>
+                <div className="bg-[#0d0d14] rounded-lg p-2 font-mono text-[11px] text-gray-500 break-all select-all">{agent.id}</div>
+                <CopyConfigBtn agent={agent}/>
+              </div>
+            )}
+
+            {/* Stats */}
+            <div className="grid grid-cols-3 gap-2 mb-5">
+              <div className="card p-3 text-center">
+                <div className="text-lg font-bold">{sessions.length}</div>
+                <div className="text-[10px] text-gray-600">会话</div>
+              </div>
+              <div className="card p-3 text-center">
+                <div className="text-sm font-medium truncate">{timeAgo(agent.last_heartbeat)}</div>
+                <div className="text-[10px] text-gray-600">心跳</div>
+              </div>
+              <div className="card p-3 text-center">
+                <div className="text-sm font-medium truncate">{timeAgo(agent.created_at)}</div>
+                <div className="text-[10px] text-gray-600">创建</div>
+              </div>
+            </div>
+
+            {/* Sessions */}
+            <div className="text-sm font-semibold text-gray-300 mb-3">会话列表</div>
+            {sessions.length === 0 ? (
+              <Empty icon="📭" text="暂无会话" sub="Agent 首次上报时自动创建"/>
+            ) : (
+              <div className="space-y-2">
+                {sessions.map(s => (
+                  <div key={s.id} className="card card-tap p-3.5 cursor-pointer animate-fade" onClick={()=>setSelSession(s.id)}>
+                    <div className="flex items-center justify-between mb-0.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <StatusDot status={s.status}/>
+                        <span className="text-sm font-medium truncate">{s.title || '未命名会话'}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="text-[10px] text-gray-600">{timeAgo(s.created_at)}</span>
+                        <span className="text-gray-700">›</span>
+                      </div>
+                    </div>
+                    {s.task_summary && <div className="text-xs text-gray-500 truncate-2">{s.task_summary}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Create Agent Modal ──────────────────────────────
+function CreateModal({ onClose, onDone }) {
+  const [name, setName] = useState('');
+  const [plat, setPlat] = useState('cursor');
+  const [busy, setBusy] = useState(false);
+  const ps = [['cursor','Cursor','⌘'],['codebuddy','CodeBuddy','🤖'],['claude-code','Claude Code','◈'],['copilot','Copilot','⬡'],['daemon','Daemon','⚙'],['custom','自定义','◆']];
+
+  const go = async () => {
+    if (!name.trim()) return;
+    setBusy(true);
+    const a = await api('/agents', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,platform:plat}) });
+    setBusy(false);
+    if (a) onDone(a);
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 animate-fade" onClick={onClose}>
+      <div className="card p-5 w-full max-w-sm animate-slide-up" onClick={e=>e.stopPropagation()}>
+        <h3 className="text-base font-semibold mb-4">创建 Agent</h3>
+        <input className="w-full bg-[#0d0d14] border border-[#1e1e2e] rounded-xl px-3 py-2.5 mb-4 text-sm" autoFocus
+          placeholder="Agent 名称" value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&go()}/>
+        <div className="grid grid-cols-2 gap-2 mb-5">
+          {ps.map(([id,l,ic])=>(
+            <button key={id} onClick={()=>setPlat(id)} className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs ${plat===id?'border-indigo-500 bg-indigo-950/30':'border-[#1e1e2e] text-gray-500'}`}>{ic} {l}</button>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <button className="flex-1 btn-s py-2.5 rounded-xl text-sm" onClick={onClose}>取消</button>
+          <button className="flex-1 btn-p py-2.5 rounded-xl text-sm font-medium disabled:opacity-40" disabled={busy||!name.trim()} onClick={go}>{busy?'创建中...':'创建'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function KeyModal({ agent, onClose }) {
+  const [copied, setCopied] = useState(false);
+  const cfg = JSON.stringify({ hub_url:location.origin, agent_id:agent.id, api_key:agent.api_key, agent_name:agent.name, platform:agent.platform, poll_timeout:60, max_retries:30 }, null, 2);
+  const copy = () => {
+    navigator.clipboard.writeText(cfg).catch(()=>{ const t=document.createElement('textarea'); t.value=cfg; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t); });
+    setCopied(true); setTimeout(()=>setCopied(false),2000);
+  };
+  return (
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 animate-fade" onClick={onClose}>
+      <div className="card p-5 w-full max-w-md animate-slide-up" onClick={e=>e.stopPropagation()}>
+        <h3 className="text-base font-semibold text-green-400 mb-1">✓ 创建成功</h3>
+        <p className="text-xs text-gray-500 mb-3">保存配置到 Agent Skill 目录</p>
+        <pre className="bg-[#0d0d14] border border-[#1e1e2e] rounded-xl p-3 text-[11px] overflow-x-auto mb-4 text-indigo-300 leading-relaxed">{cfg}</pre>
+        <div className="flex gap-2">
+          <button className="flex-1 btn-s py-2.5 rounded-xl text-sm" onClick={copy}>{copied?'✓ 已复制':'复制 config'}</button>
+          <button className="flex-1 btn-p py-2.5 rounded-xl text-sm" onClick={onClose}>完成</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Webhook Manager ─────────────────────────────────
+function Webhooks() {
+  const [hooks, setHooks] = useState([]);
+  const [show, setShow] = useState(false);
+  const [form, setForm] = useState({name:'',url:'',secret:'',type:'wechat'});
+
+  const load = async () => { const r = await api('/webhooks'); if(r) setHooks(r); };
+  useEffect(()=>{load();},[]);
+
+  const add = async () => {
+    if(!form.name||!form.url) return;
+    await api('/webhooks', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:form.name,url:form.url,secret:form.secret,events:['checkpoint_created','progress','session_created']})});
+    setForm({name:'',url:'',secret:'',type:'wechat'}); setShow(false); load();
+  };
+  const del = async id => { if(!confirm('删除？')) return; await api(`/webhooks/${id}`,{method:'DELETE'}); load(); };
+
+  const labels = {wechat:'企业微信',dingtalk:'钉钉',feishu:'飞书',slack:'Slack',generic:'通用'};
+  const detect = url => url.includes('weixin')?'企业微信':url.includes('dingtalk')?'钉钉':url.includes('feishu')?'飞书':url.includes('slack')?'Slack':'通用';
+
+  return (
+    <div className="p-4 overflow-y-auto" style={{height:'100dvh'}}>
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-base font-semibold">通知管理</h2>
+        <button className="btn-p px-3 py-1.5 rounded-xl text-xs" onClick={()=>setShow(!show)}>+ 添加</button>
+      </div>
+
+      {show && (
+        <div className="card p-4 mb-4 animate-slide-up">
+          <div className="flex gap-1.5 flex-wrap mb-3">
+            {Object.entries(labels).map(([k,v])=>(
+              <button key={k} onClick={()=>setForm({...form,type:k})} className={`px-2.5 py-1 rounded-lg text-[11px] border ${form.type===k?'border-indigo-500 bg-indigo-950/30':'border-[#1e1e2e] text-gray-500'}`}>{v}</button>
+            ))}
+          </div>
+          <input className="w-full bg-[#0d0d14] border border-[#1e1e2e] rounded-xl px-3 py-2 mb-2 text-sm" placeholder="名称" value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/>
+          <input className="w-full bg-[#0d0d14] border border-[#1e1e2e] rounded-xl px-3 py-2 mb-2 text-sm" placeholder="Webhook URL" value={form.url} onChange={e=>setForm({...form,url:e.target.value})}/>
+          {(form.type==='dingtalk'||form.type==='feishu') && <input className="w-full bg-[#0d0d14] border border-[#1e1e2e] rounded-xl px-3 py-2 mb-2 text-sm" placeholder="Secret (可选)" value={form.secret} onChange={e=>setForm({...form,secret:e.target.value})}/>}
+          <div className="flex gap-2 mt-2"><button className="btn-p px-4 py-2 rounded-xl text-xs" onClick={add}>保存</button><button className="btn-s px-4 py-2 rounded-xl text-xs" onClick={()=>setShow(false)}>取消</button></div>
+        </div>
+      )}
+
+      {hooks.length === 0 ? <Empty icon="🔔" text="暂无 Webhook"/> : (
+        <div className="space-y-2">
+          {hooks.map(h=>(
+            <div key={h.id} className="card p-3 flex items-center justify-between animate-fade">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5"><span className={`w-1.5 h-1.5 rounded-full ${h.enabled?'bg-green-400':'bg-gray-500'}`}/><span className="text-sm font-medium">{h.name}</span><span className="text-[10px] text-gray-500">{detect(h.url)}</span></div>
+                <div className="text-[10px] text-gray-600 mt-0.5 font-mono truncate">{h.url}</div>
+              </div>
+              <button className="text-red-400 text-xs px-2 py-1 rounded-lg hover:bg-red-900/20 shrink-0" onClick={()=>del(h.id)}>删除</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Main App ────────────────────────────────────────
+function App() {
+  const [dash, setDash] = useState(null);
+  const [agents, setAgents] = useState([]);
+  const [pendCPs, setPendCPs] = useState([]);
+  const [selAgent, setSelAgent] = useState(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const [newAgent, setNewAgent] = useState(null);
+  const [wsOk, setWsOk] = useState(false);
+  const [tab, setTab] = useState('home');
+  const [search, setSearch] = useState('');
+  const { ts: toasts, push: toast } = useToast();
+  const [mobile, setMobile] = useState(isMobile());
+
+  useEffect(() => {
+    const onResize = () => setMobile(isMobile());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const load = useCallback(async () => {
+    const [d, a, cp] = await Promise.all([api('/dashboard'), api('/agents'), api('/checkpoints/pending')]);
+    if (d) setDash(d);
+    if (a) setAgents(a);
+    if (cp) setPendCPs(cp);
+  }, []);
+
+  useEffect(() => { load(); const t = setInterval(load, 5000); return ()=>clearInterval(t); }, [load]);
+
+  useEffect(() => {
+    let ws, retryTimer;
+    const connect = () => {
+      try { ws = new WebSocket(WS_URL); } catch(e) { retryTimer = setTimeout(connect, 5000); return; }
+      ws.onopen = () => setWsOk(true);
+      ws.onclose = () => { setWsOk(false); retryTimer = setTimeout(connect, 3000); };
+      ws.onerror = () => {};
+      ws.onmessage = e => {
+        try {
+          const ev = JSON.parse(e.data);
+          if (ev.event === 'checkpoint_created') toast('新的确认请求', ev.data?.prompt?.slice(0,50)||'', 'checkpoint');
+          else if (ev.event === 'progress') toast('进展更新', ev.data?.summary?.slice(0,50)||'');
+          load();
+        } catch(err) {}
+      };
+    };
+    connect();
+    return () => { clearTimeout(retryTimer); ws?.close(); };
+  }, [load, toast]);
+
+  const delAgent = async id => {
+    await api(`/agents/${id}`, { method: 'DELETE' });
+    if (selAgent === id) setSelAgent(null);
+    load();
+  };
+
+  const filtered = useMemo(() => {
+    if (!search) return agents;
+    const q = search.toLowerCase();
+    return agents.filter(a => a.name.toLowerCase().includes(q) || a.platform.includes(q));
+  }, [agents, search]);
+
+  // ── If viewing agent detail (full screen on mobile) ──
+  if (selAgent && mobile) {
+    return (
+      <>
+        <Toasts ts={toasts}/>
+        <AgentDetail agentId={selAgent} onBack={()=>{setSelAgent(null);setTab('agents');}} onDelete={delAgent}/>
+      </>
+    );
+  }
+
+  // ── Mobile Agent List ─────────────────────────────
+  const renderAgentList = () => (
+    <div className="p-4 pb-20 overflow-y-auto" style={{height:'100dvh'}}>
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-base font-semibold">Agents</h2>
+        <button className="btn-p px-3 py-1.5 rounded-xl text-xs font-medium" onClick={()=>setShowCreate(true)}>+ 新建</button>
+      </div>
+      <input className="w-full bg-[#0d0d14] border border-[#1e1e2e] rounded-xl px-3 py-2 text-sm mb-3" placeholder="搜索..." value={search} onChange={e=>setSearch(e.target.value)}/>
+      {filtered.length === 0 ? (
+        <Empty icon="🤖" text={search?"无匹配结果":"暂无 Agent"} action={!search && <button className="btn-p px-4 py-2 rounded-xl text-xs mt-3" onClick={()=>setShowCreate(true)}>创建</button>}/>
+      ) : (
+        <div className="space-y-2">
+          {filtered.map(a => (
+            <div key={a.id} className="card card-tap p-3.5 cursor-pointer animate-fade" onClick={()=>setSelAgent(a.id)}>
+              <div className="flex items-center gap-3">
+                <PlatformIcon platform={a.platform}/>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium flex items-center gap-1.5 truncate">{a.name} <StatusDot status={a.status}/></div>
+                  <div className="text-[10px] text-gray-600">{a.platform} · {timeAgo(a.created_at)}</div>
+                </div>
+                <span className="text-gray-700">›</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  // ── Dashboard / Home ──────────────────────────────
+  const renderHome = () => (
+    <div className={`p-4 overflow-y-auto ${mobile?'pb-20':''}`} style={{height:'100dvh'}}>
+      <div className="flex items-center justify-between mb-5">
+        <div>
+          <h1 className="text-lg font-bold">Agent Hub</h1>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            <span className={`w-1.5 h-1.5 rounded-full ${wsOk?'bg-green-400 pulse-dot':'bg-red-400'}`}/>
+            <span className="text-[10px] text-gray-600">{wsOk?'实时连接':'连接中...'}</span>
+          </div>
+        </div>
+        <button className="btn-p px-3 py-1.5 rounded-xl text-xs font-medium" onClick={()=>setShowCreate(true)}>+ 新建</button>
+      </div>
+
+      {dash && (
+        <div className="grid grid-cols-2 gap-2 mb-5">
+          <StatCard icon="🤖" label="Agent" value={dash.total_agents} accent="bg-indigo-900/30"/>
+          <StatCard icon="🟢" label="活跃" value={dash.active_agents} accent="bg-green-900/30"/>
+          <StatCard icon="⚡" label="待确认" value={dash.pending_checkpoints} accent="bg-amber-900/30"/>
+          <StatCard icon="💬" label="会话" value={dash.total_sessions} accent="bg-purple-900/30"/>
+        </div>
+      )}
+
+      {pendCPs.length > 0 && (
+        <div className="mb-5">
+          <div className="text-sm font-semibold mb-2 flex items-center gap-1.5">
+            <span className="text-amber-400">⚡</span> 待确认
+            <span className="bg-amber-900/30 text-amber-400 text-[10px] px-1.5 py-0.5 rounded-full">{pendCPs.length}</span>
+          </div>
+          {pendCPs.map(cp => <CheckpointCard key={cp.id} cp={cp} onDone={load}/>)}
+        </div>
+      )}
+
+      <div className="text-sm font-semibold mb-2">最近 Agents</div>
+      {agents.slice(0,5).map(a => (
+        <div key={a.id} className="card card-tap p-3 mb-2 cursor-pointer animate-fade" onClick={()=>{setSelAgent(a.id);setTab('agents');}}>
+          <div className="flex items-center gap-2.5">
+            <PlatformIcon platform={a.platform} size="sm"/>
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-medium truncate flex items-center gap-1.5">{a.name} <StatusDot status={a.status}/></div>
+              <div className="text-[10px] text-gray-600">{a.platform} · {timeAgo(a.last_heartbeat || a.created_at)}</div>
+            </div>
+            <span className="text-gray-700">›</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  // ── Pending CPs tab ───────────────────────────────
+  const renderCPs = () => (
+    <div className="p-4 pb-20 overflow-y-auto" style={{height:'100dvh'}}>
+      <h2 className="text-base font-semibold mb-4">待确认</h2>
+      {pendCPs.length === 0 ? <Empty icon="✅" text="没有待确认项"/> : pendCPs.map(cp => <CheckpointCard key={cp.id} cp={cp} onDone={load}/>)}
+    </div>
+  );
+
+  // ── Desktop: sidebar + main ───────────────────────
+  if (!mobile) {
+    return (
+      <div style={{height:'100dvh'}} className="flex">
+        <Toasts ts={toasts}/>
+
+        {/* Sidebar */}
+        <div className="w-64 border-r border-[#1e1e2e] flex flex-col bg-[#0d0d14] shrink-0">
+          <div className="px-3 py-3 border-b border-[#1e1e2e]">
+            <div className="flex items-center justify-between mb-2.5">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-xs font-bold">H</div>
+                <span className="font-bold text-sm">Agent Hub</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className={`w-1.5 h-1.5 rounded-full ${wsOk?'bg-green-400 pulse-dot':'bg-red-400'}`}/>
+                <span className="text-[10px] text-gray-600">{wsOk?'在线':'离线'}</span>
+              </div>
+            </div>
+            <input className="w-full bg-[#12121a] border border-[#1e1e2e] rounded-xl pl-7 pr-3 py-1.5 text-xs" placeholder="搜索 Agent..."
+              value={search} onChange={e=>setSearch(e.target.value)}/>
+            <span className="absolute ml-2 -mt-5 text-gray-600 text-[10px]">🔍</span>
+          </div>
+
+          <div className="px-2 py-1.5 border-b border-[#1e1e2e] space-y-0.5">
+            {[['home','📊','概览'],['webhooks','🔔','通知']].map(([id,ic,lb])=>(
+              <button key={id} onClick={()=>{setTab(id);setSelAgent(null);}} className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs transition ${tab===id&&!selAgent?'bg-indigo-950/40 text-white':'text-gray-500 hover:bg-[#1a1a25]'}`}>{ic} {lb}</button>
+            ))}
+            {pendCPs.length > 0 && (
+              <button onClick={()=>{setTab('cps');setSelAgent(null);}} className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs transition ${tab==='cps'?'bg-indigo-950/40 text-white':'text-gray-500 hover:bg-[#1a1a25]'}`}>
+                ⚡ 待确认 <span className="ml-auto bg-amber-900/40 text-amber-400 text-[9px] px-1.5 rounded-full">{pendCPs.length}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-2 py-1.5">
+            <div className="flex items-center justify-between px-2 mb-1">
+              <span className="text-[9px] text-gray-600 font-medium uppercase tracking-wider">Agents</span>
+              <button className="text-indigo-400 text-[10px]" onClick={()=>setShowCreate(true)}>+ 新建</button>
+            </div>
+            {filtered.map(a => (
+              <div key={a.id} onClick={()=>{setSelAgent(a.id);setTab('agents');}}
+                className={`flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer transition mb-0.5 ${selAgent===a.id?'bg-indigo-950/40 border border-indigo-800/40':'hover:bg-[#1a1a25] border border-transparent'}`}>
+                <PlatformIcon platform={a.platform} size="sm"/>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium truncate">{a.name}</div>
+                  <div className="flex items-center gap-1"><StatusDot status={a.status}/><span className="text-[9px] text-gray-600">{timeAgo(a.last_heartbeat||a.created_at)}</span></div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="px-3 py-2 border-t border-[#1e1e2e] text-[9px] text-gray-700">{agents.length} Agents · {dash?.total_sessions||0} 会话</div>
+        </div>
+
+        {/* Main panel */}
+        <div className="flex-1 overflow-hidden">
+          {tab === 'home' && !selAgent && renderHome()}
+          {tab === 'agents' && selAgent && <AgentDetail agentId={selAgent} onBack={()=>{setSelAgent(null);setTab('home');}} onDelete={delAgent}/>}
+          {tab === 'agents' && !selAgent && (
+            <div className="flex items-center justify-center text-gray-600" style={{height:'100dvh'}}>
+              <div className="text-center"><div className="text-4xl mb-3 opacity-15">⌘</div><div className="text-sm">选择一个 Agent</div></div>
+            </div>
+          )}
+          {tab === 'webhooks' && <Webhooks/>}
+          {tab === 'cps' && renderCPs()}
+          {tab === 'home' && selAgent && <AgentDetail agentId={selAgent} onBack={()=>{setSelAgent(null);setTab('home');}} onDelete={delAgent}/>}
+        </div>
+
+        {showCreate && <CreateModal onClose={()=>setShowCreate(false)} onDone={a=>{setShowCreate(false);setNewAgent(a);load();}}/>}
+        {newAgent && <KeyModal agent={newAgent} onClose={()=>setNewAgent(null)}/>}
+      </div>
+    );
+  }
+
+  // ── Mobile layout ─────────────────────────────────
+  return (
+    <div>
+      <Toasts ts={toasts}/>
+
+      {tab === 'home' && renderHome()}
+      {tab === 'agents' && renderAgentList()}
+      {tab === 'cps' && renderCPs()}
+      {tab === 'webhooks' && <Webhooks/>}
+
+      {/* Bottom nav */}
+      <div className="fixed bottom-0 left-0 right-0 glass border-t border-[#1e1e2e] flex safe-bottom z-40">
+        {[['home','📊','概览'],['agents','🤖','Agents'],['cps','⚡','确认'],['webhooks','🔔','通知']].map(([id,ic,lb])=>(
+          <button key={id} onClick={()=>setTab(id)} className={`flex-1 flex flex-col items-center py-2 relative transition ${tab===id?'text-indigo-400':'text-gray-600'}`}>
+            <span className="text-lg">{ic}</span>
+            <span className="text-[10px] mt-0.5">{lb}</span>
+            {id==='cps' && pendCPs.length > 0 && <span className="absolute top-1 right-[calc(50%-4px)] w-3.5 h-3.5 bg-amber-500 rounded-full text-[8px] text-black font-bold flex items-center justify-center">{pendCPs.length}</span>}
+          </button>
+        ))}
+      </div>
+
+      {showCreate && <CreateModal onClose={()=>setShowCreate(false)} onDone={a=>{setShowCreate(false);setNewAgent(a);load();}}/>}
+      {newAgent && <KeyModal agent={newAgent} onClose={()=>setNewAgent(null)}/>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
