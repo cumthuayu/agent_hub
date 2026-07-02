@@ -33,8 +33,8 @@ HEARTBEAT_INTERVAL=120
 RETRY_DELAY=10
 MAX_ERRORS=50
 START_TIME=$(date +%s)
-AI_TIMEOUT=120         # AI 单次查询超时（秒）
-AI_MAX_TURNS=10        # AI 单次查询最大轮次
+AI_TIMEOUT=300         # AI 单次查询超时（秒），复杂任务需要更长
+AI_MAX_TURNS=15        # AI 单次查询最大轮次
 AI_WORK_DIR="/home/hua/project"  # CodeBuddy 工作目录
 
 # ── Whitelisted commands ─────────────────────────
