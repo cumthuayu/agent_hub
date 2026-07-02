@@ -138,6 +138,40 @@ class WebhookOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# ── Memory ────────────────────────────────────────
+
+class MemoryWrite(BaseModel):
+    content: str
+
+class MemoryAppend(BaseModel):
+    text: str
+    section: Optional[str] = None
+
+class MemoryInfo(BaseModel):
+    agent_id: str
+    path: str
+    size_bytes: int
+    size_human: str
+    max_size_human: str
+    usage_pct: float
+    modified_at: str
+    version: int
+    compressions: int
+
+class MemorySearch(BaseModel):
+    query: str
+    limit: int = 10
+    section: Optional[str] = None
+
+class MemoryChunkOut(BaseModel):
+    id: int
+    section: str
+    content: str
+    timestamp: Optional[str] = None
+    created_at: Optional[str] = None
+    relevance: Optional[float] = None
+
+
 # ── Dashboard ─────────────────────────────────────
 
 class DashboardOut(BaseModel):

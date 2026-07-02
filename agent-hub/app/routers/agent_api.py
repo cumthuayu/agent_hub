@@ -11,11 +11,13 @@ from app.models import Agent, Session, Message, Checkpoint
 from app.schemas import (
     SessionCreate, SessionOut, ProgressReport, CheckpointCreate,
     CheckpointOut, CheckpointWaitResult, MessageOut,
+    MemoryWrite, MemoryAppend,
 )
 from app.auth import get_agent_by_key
 from app.services.notification import (
     ws_broadcast, checkpoint_event, dispatch_webhook, command_event,
 )
+from app.services.memory import read_memory, write_memory, append_memory, memory_info
 
 router = APIRouter()
 
@@ -249,3 +251,44 @@ async def wait_command(
         "status": "new_command",
         "commands": [MessageOut.model_validate(c).model_dump(mode="json") for c in cmds],
     }
+
+
+# ── Agent Memory (Agent-side) ────────────────────
+
+@router.get("/agents/{agent_id}/memory")
+async def agent_get_memory(
+    agent_id: str,
+    agent: Agent = Depends(get_agent_by_key),
+    db: AsyncSession = Depends(get_db),
+):
+    if agent.id != agent_id:
+        raise HTTPException(403, "Agent ID mismatch")
+    content = read_memory(agent_id)
+    info = memory_info(agent_id) or {}
+    return {"content": content or "", **info}
+
+
+@router.put("/agents/{agent_id}/memory")
+async def agent_set_memory(
+    agent_id: str,
+    body: MemoryWrite,
+    agent: Agent = Depends(get_agent_by_key),
+    db: AsyncSession = Depends(get_db),
+):
+    if agent.id != agent_id:
+        raise HTTPException(403, "Agent ID mismatch")
+    size_info = write_memory(agent_id, body.content)
+    return {"status": "ok", **size_info}
+
+
+@router.post("/agents/{agent_id}/memory")
+async def agent_append_memory(
+    agent_id: str,
+    body: MemoryAppend,
+    agent: Agent = Depends(get_agent_by_key),
+    db: AsyncSession = Depends(get_db),
+):
+    if agent.id != agent_id:
+        raise HTTPException(403, "Agent ID mismatch")
+    size_info = append_memory(agent_id, body.text, body.section)
+    return {"status": "ok", **size_info}

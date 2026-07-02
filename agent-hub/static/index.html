@@ -473,6 +473,141 @@ function CopyConfigBtn({ agent }) {
   );
 }
 
+// ── Agent Memory Editor ─────────────────────────────
+function MemoryEditor({ agentId }) {
+  const [content, setContent] = useState('');
+  const [info, setInfo] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [tip, setTip] = useState('');
+  const [searchQ, setSearchQ] = useState('');
+  const [searchResults, setSearchResults] = useState(null);
+  const [searching, setSearching] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    const r = await api(`/agents/${agentId}/memory`);
+    if (r) { setContent(r.content || ''); setInfo(r); }
+    setLoading(false);
+  }, [agentId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const save = async () => {
+    setSaving(true);
+    const r = await api(`/agents/${agentId}/memory`, {
+      method: 'PUT', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ content }),
+    });
+    setSaving(false);
+    if (r) { setTip('✓ 已保存'); setEditing(false); load(); }
+    else setTip('保存失败');
+    setTimeout(() => setTip(''), 3000);
+  };
+
+  const doSearch = async () => {
+    if (!searchQ.trim()) { setSearchResults(null); return; }
+    setSearching(true);
+    const r = await api(`/agents/${agentId}/memory/search`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ query: searchQ, limit: 15 }),
+    });
+    setSearchResults(r || []);
+    setSearching(false);
+  };
+
+  if (loading) return <div className="flex items-center justify-center py-16"><Spinner/></div>;
+
+  return (
+    <div className="animate-fade">
+      {info && (
+        <div className="grid grid-cols-3 gap-2 mb-4">
+          <div className="card p-2.5 text-center">
+            <div className="text-sm font-bold">{info.size_human || '0 B'}</div>
+            <div className="text-[10px] text-gray-600">文件大小</div>
+          </div>
+          <div className="card p-2.5 text-center">
+            <div className="text-sm font-bold">{info.usage_pct || 0}%</div>
+            <div className="text-[10px] text-gray-600">容量占用</div>
+          </div>
+          <div className="card p-2.5 text-center">
+            <div className="text-sm font-bold">v{info.version || 1}</div>
+            <div className="text-[10px] text-gray-600">版本</div>
+          </div>
+        </div>
+      )}
+
+      {/* Search bar */}
+      <div className="flex gap-2 mb-3">
+        <input className="flex-1 bg-[#0d0d14] border border-[#1e1e2e] rounded-lg px-3 py-1.5 text-xs"
+          placeholder="搜索记忆..." value={searchQ} onChange={e=>setSearchQ(e.target.value)}
+          onKeyDown={e=>e.key==='Enter'&&doSearch()}/>
+        <button className="btn-s px-3 py-1.5 rounded-lg text-[10px]" onClick={doSearch} disabled={searching}>
+          {searching ? '...' : '搜索'}
+        </button>
+        {searchResults && <button className="text-[10px] text-gray-500 self-center" onClick={()=>{setSearchResults(null);setSearchQ('');}}>清除</button>}
+      </div>
+
+      {/* Search results */}
+      {searchResults && (
+        <div className="mb-4">
+          <div className="text-[10px] text-gray-500 mb-2">找到 {searchResults.length} 条结果</div>
+          {searchResults.length === 0 ? (
+            <div className="card p-3 text-center text-xs text-gray-500">无匹配结果</div>
+          ) : (
+            <div className="space-y-1.5">
+              {searchResults.map(r => (
+                <div key={r.id} className="card p-2.5 animate-fade">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#1e1e2e] text-gray-500">{r.section}</span>
+                    {r.timestamp && <span className="text-[9px] text-gray-600">{r.timestamp}</span>}
+                    {r.relevance != null && <span className="text-[9px] text-indigo-400 ml-auto">相关度 {r.relevance.toFixed(2)}</span>}
+                  </div>
+                  <div className="text-xs text-gray-300">{r.content}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-sm font-semibold text-gray-300">记忆文件 (SKILL.md)</span>
+        <div className="flex gap-1.5">
+          {tip && <span className={`text-xs self-center ${tip.startsWith('✓')?'text-green-400':'text-red-400'}`}>{tip}</span>}
+          {editing ? (
+            <>
+              <button className="btn-s px-2.5 py-1 rounded-lg text-[10px]" onClick={()=>{setEditing(false);load();}}>取消</button>
+              <button className="btn-p px-3 py-1 rounded-lg text-[10px] font-medium" disabled={saving} onClick={save}>{saving?'保存中...':'保存'}</button>
+            </>
+          ) : (
+            <button className="btn-s px-2.5 py-1 rounded-lg text-[10px]" onClick={()=>setEditing(true)}>编辑</button>
+          )}
+        </div>
+      </div>
+
+      {editing ? (
+        <textarea
+          className="w-full bg-[#0d0d14] border border-[#1e1e2e] rounded-xl p-3 text-xs font-mono leading-relaxed"
+          style={{minHeight:'400px',resize:'vertical'}}
+          value={content} onChange={e=>setContent(e.target.value)}
+        />
+      ) : (
+        <div className="card p-3">
+          <div className="text-xs msg-md leading-relaxed" dangerouslySetInnerHTML={{__html: renderMD(content)}}/>
+        </div>
+      )}
+
+      {info && info.usage_pct > 80 && (
+        <div className="mt-3 p-2 rounded-lg bg-amber-900/20 border border-amber-800/30 text-xs text-amber-400">
+          ⚠ 记忆文件已使用 {info.usage_pct}%，接近 {info.max_size_human} 上限，系统将自动压缩旧日志
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Agent Detail ────────────────────────────────────
 function AgentDetail({ agentId, agentName, agentPlatform, onBack, onDelete }) {
   const [agent, setAgent] = useState(null);
@@ -481,6 +616,7 @@ function AgentDetail({ agentId, agentName, agentPlatform, onBack, onDelete }) {
   const [showKey, setShowKey] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [detailTab, setDetailTab] = useState('sessions');
 
   const load = useCallback(async () => {
     setLoading(true); setError(false);
@@ -534,7 +670,7 @@ function AgentDetail({ agentId, agentName, agentPlatform, onBack, onDelete }) {
             )}
 
             {/* Stats */}
-            <div className="grid grid-cols-3 gap-2 mb-5">
+            <div className="grid grid-cols-3 gap-2 mb-4">
               <div className="card p-3 text-center">
                 <div className="text-lg font-bold">{sessions.length}</div>
                 <div className="text-[10px] text-gray-600">会话</div>
@@ -549,29 +685,45 @@ function AgentDetail({ agentId, agentName, agentPlatform, onBack, onDelete }) {
               </div>
             </div>
 
-            {/* Sessions */}
-            <div className="text-sm font-semibold text-gray-300 mb-3">会话列表</div>
-            {sessions.length === 0 ? (
-              <Empty icon="📭" text="暂无会话" sub="Agent 首次上报时自动创建"/>
-            ) : (
-              <div className="space-y-2">
-                {sessions.map(s => (
-                  <div key={s.id} className="card card-tap p-3.5 cursor-pointer animate-fade" onClick={()=>setSelSession(s.id)}>
-                    <div className="flex items-center justify-between mb-0.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <StatusDot status={s.status}/>
-                        <span className="text-sm font-medium truncate">{s.title || '未命名会话'}</span>
+            {/* Tab bar */}
+            <div className="flex gap-1 mb-4 border-b border-[#1e1e2e] pb-2">
+              {[['sessions','💬','会话'],['memory','🧠','记忆']].map(([id,ic,lb])=>(
+                <button key={id} onClick={()=>setDetailTab(id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${detailTab===id?'bg-indigo-950/40 text-white':'text-gray-500 hover:bg-[#1a1a25]'}`}>
+                  {ic} {lb}
+                </button>
+              ))}
+            </div>
+
+            {/* Sessions tab */}
+            {detailTab === 'sessions' && (
+              <>
+                {sessions.length === 0 ? (
+                  <Empty icon="📭" text="暂无会话" sub="Agent 首次上报时自动创建"/>
+                ) : (
+                  <div className="space-y-2">
+                    {sessions.map(s => (
+                      <div key={s.id} className="card card-tap p-3.5 cursor-pointer animate-fade" onClick={()=>setSelSession(s.id)}>
+                        <div className="flex items-center justify-between mb-0.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <StatusDot status={s.status}/>
+                            <span className="text-sm font-medium truncate">{s.title || '未命名会话'}</span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-[10px] text-gray-600">{timeAgo(s.created_at)}</span>
+                            <span className="text-gray-700">›</span>
+                          </div>
+                        </div>
+                        {s.task_summary && <div className="text-xs text-gray-500 truncate-2">{s.task_summary}</div>}
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-[10px] text-gray-600">{timeAgo(s.created_at)}</span>
-                        <span className="text-gray-700">›</span>
-                      </div>
-                    </div>
-                    {s.task_summary && <div className="text-xs text-gray-500 truncate-2">{s.task_summary}</div>}
+                    ))}
                   </div>
-                ))}
-              </div>
+                )}
+              </>
             )}
+
+            {/* Memory tab */}
+            {detailTab === 'memory' && <MemoryEditor agentId={agentId}/>}
           </div>
         )}
       </div>
